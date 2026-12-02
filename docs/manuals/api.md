@@ -30,24 +30,32 @@ curl -s http://127.0.0.1:8765/status
 |---|---|---|
 | `GET /` | | 대시보드 화면 |
 | `GET /api/runs` | | 결과 폴더 목록: `id, group, env, attack, aggregator, seed, rounds_completed, final_val_acc, final_test_acc, diverged_round, replay` |
-| `GET /api/runs/<실행>` | `<실행>`은 `experiments/` 기준 경로 (예: `4_main/baseline-attack-fedavg-s0`) | `summary, config, plan, replay, rounds[], clients[], class_acc[], client_acc[], exclusions[]` |
+| `GET /api/runs/<실행>` | `<실행>`은 `experiments/` 기준 경로 (예: `4_main/baseline-attack-fedavg-s0`) | `summary, config, plan, replay, rounds[], clients[], class_acc[], client_acc[], exclusions[], dlg[]` (`dlg`는 실행형 DLG 조건의 라운드 × σ 복원 기록, 아니면 빈 목록) |
 | `GET /api/comparison` | | 본 실험 비교표: 공격 피해·방어 개선·정상 손실(시드별·평균, %p), 조건별 정확도 |
 | `GET /api/comparison/accuracy.svg` | | 정확도 막대그래프 |
 | `GET /api/dlg` | | DLG 실험 목록과 결과 (σ, 반복, MSE, 레이블 복원, 이미지 파일 이름) |
 | `GET /api/dlg/<실험>/images/<파일>` | | 원본·복원 이미지 PNG |
+| `GET /api/run-dlg/<실행>/<파일>` | | 실행형 DLG 조건의 원본·복원 이미지 PNG (결과 폴더 안 `dlg/`) |
 | `POST /api/start` | `{"env", "attack", "aggregator", "seed", "rounds", "name"}` (모두 선택) | `{"run_id": "live/<시각>-<이름>", "params"}` |
-| `GET /api/status` | | 실행형 진행 상황: `state`(idle, running, completed, stopped, error), 끝난 라운드, 라운드 기록, 모든 라운드의 클라이언트 기록, 서버 라운드 |
+| `GET /api/status` | | 실행형 진행 상황: `state`(idle, running, completed, stopped, error), 요청 값 `params`, 끝난 라운드, 라운드 기록, 모든 라운드의 클라이언트 기록, `dlg`(DLG 조건의 복원 기록), 서버 라운드, 출력 마지막 줄들 |
 | `POST /api/stop` | `{}` | `{"stopped": true, "run_id"}` 또는 `{"stopped": false}` |
 
 `/api/start` 입력:
 | 항목 | 값 | 기본 |
 |---|---|---|
 | `env` | `baseline`, `delay`, `partial`, `label_skew` | `baseline` |
-| `attack` | `normal`, `attack` | `normal` |
-| `aggregator` | `fedavg`, `clip_fedavg`, `median` | `fedavg` |
+| `attack` | `normal`(정상), `attack`(내부자 협력 공격), `dlg`(모델 역추적 공격) | `normal` |
+| `aggregator` | `fedavg`, `clip_fedavg`, `median` (`dlg`면 `fedavg`만) | `fedavg` |
 | `seed` | 0\~9999 정수 | 0 |
-| `rounds` | 1\~10 정수 | 3 |
+| `rounds` | 1\~10 정수 (`dlg`면 1\~5) | 3 |
 | `name` | 영문·숫자·`_`·`-` 1\~40자 | `<env>-<attack>-<aggregator>-s<seed>` |
+
+`attack: "dlg"`(모델 역추적 공격, 시연용 확장):
+- 서버 쪽에서 보면 정상 실행입니다 (공모 공격 없음, 집계 FedAvg). 악성 클라이언트는 표시하지 않습니다.
+- 라운드마다 채택된 클라이언트 중 1명(시드·라운드로 고정)의 이미지 1장(시드·라운드로 고정)을 학습 전 LeNet으로 복원합니다. 노이즈 σ 0·0.01·0.1을 모두 적용하고 복원은 100회로 고정입니다 (`src/fedsec/attacks/dlg_live.py`).
+- 복원이 더미 시작값 때문에 멈추면(최적화 정체: 그래디언트 차이가 노이즈 바닥 σ² × 파라미터 수의 2배, σ 0이면 1을 넘음) 더미 시드를 바꿔 최대 8번 시도하고, 그래디언트 차이가 가장 작은 결과를 씁니다. 기록에 `attempts`, `dummy_seed`, `grad_diff`, `stalled`(모든 시도가 정체)가 남습니다.
+- 결과는 실행 폴더의 `dlg/dlg_rounds.csv`와 PNG로 남아 조회형에서도 다시 볼 수 있습니다.
+- 명세의 DLG 실험(`scripts/run_dlg.py`)은 학습 실험과 분리된 실험이며 이 조건과 별개입니다.
 
 - 모르는 항목, 범위 밖 값, 정수 자리의 문자열·실수·참거짓은 400입니다.
 - 실행 중에 다시 시작하면 409입니다. 한 번에 하나만 돕니다.

@@ -5,10 +5,15 @@
 | 파일 | 역할 |
 |---|---|
 | `app.py` | 서버 실행. 연합학습 API 앱(`src/fedsec/server/app.py`)에 대시보드(`routes.py`)를 붙여 띄움 |
-| `routes.py` | 대시보드 주소: `/` 화면, `/api/runs`·`/api/comparison`·`/api/dlg` (조회형), `/api/start`·`/api/status`·`/api/stop` (실행형) |
-| `results.py` | `experiments/` 실험 결과·비교표 읽기 |
+| `routes.py` | 대시보드 주소: `/` 화면, `/api/runs`·`/api/comparison`·`/api/dlg` (조회형), `/api/start`·`/api/status`·`/api/stop` (실행형), `/api/run-dlg/` (실행형 DLG 조건의 복원 이미지) |
+| `results.py` | `experiments/` 실험 결과·비교표 읽기 (DLG 조건 실행의 `dlg/` 복원 기록 포함) |
 | `dlg.py` | `experiments/3_dlg/` DLG 결과 읽기 |
-| `run.py` | 실행형: 서버 상태를 새로 만들고 가상 클라이언트 프로그램을 하위 프로세스로 실행 |
+| `run.py` | 실행형: 서버 상태를 새로 만들고 가상 클라이언트 프로그램을 하위 프로세스로 실행. 환경 4개 × 공격 조건 3개(정상 / 모델 역추적 / 내부자 협력 공격) |
+
+**실행형 공격 조건**
+- 정상, 내부자 협력 공격: 방어로 FedAvg·클리핑·중앙값 중 하나를 고릅니다. 악성 표시는 내부자 협력 공격일 때만 나옵니다.
+- 모델 역추적 공격(DLG): 시연용 확장입니다. 정상 학습 + FedAvg로 돌리며, 서버가 매 라운드 채택된 클라이언트 1명의 이미지 1장을 복원합니다(`src/fedsec/attacks/dlg_live.py`). 노이즈 σ 0·0.01·0.1을 같은 피해자에게 모두 적용하고, 복원은 100회로 고정입니다. 복원이 시작값 때문에 멈추면(최적화 정체) 시작값을 바꿔 최대 8번 시도합니다. 라운드는 1~5입니다. 결과는 클라이언트 카드(노출됨·복원됨·공격 불가), KPI 세 번째 카드, 3번 탭의 라운드 × σ 표에 나옵니다.
+- 명세와 보고서의 DLG 실험(`scripts/run_dlg.py`, `experiments/3_dlg/`)은 학습 실험과 분리된 실험이며, 3번 탭 아래쪽에 그대로 보입니다.
 | `files.py` | 파일 읽기 도우미 (`experiments/` 밖 경로 거부) |
 | `templates/index.html` | 대시보드 화면 |
 | `static/` | `style.css`, `app.js`(화면 동작), `views.js`·`charts.js`(그리기), `dom.js`(DOM 도우미) |
