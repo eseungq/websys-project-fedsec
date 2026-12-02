@@ -11,6 +11,7 @@
 
 import json
 import math
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -90,13 +91,14 @@ class ClientPlan:
     attack_scale: float
     defense: dict           # 서버 설정과 대조할 방어 설정 (DEFENSE_KEYS)
     unmasked: tuple[int, ...] = ()  # 재실행에서 조작만 해제한 악성 ID (악성 표시는 그대로, 정상 업데이트를 제출)
+    dlg: bool = False               # 대시보드 시연: 서버가 매 라운드 채택된 클라이언트 1명을 역추적 (attacks/dlg_live.py)
 
     def to_dict(self) -> dict:
-        """unmasked는 재실행에서 해제했을 때만 남긴다 (기존 결과의 config.yaml과 비교가 어긋나지 않게)."""
+        """unmasked·dlg는 켰을 때만 남긴다 (기존 결과의 config.yaml과 비교가 어긋나지 않게)."""
         data = {**asdict(self), "malicious": list(self.malicious), "delayed": list(self.delayed)}
-        if self.unmasked:
-            return {**data, "unmasked": list(self.unmasked)}
-        return {key: value for key, value in data.items() if key != "unmasked"}
+        data = {**data, "unmasked": list(self.unmasked)} if self.unmasked else \
+            {key: value for key, value in data.items() if key != "unmasked"}
+        return data if self.dlg else {key: value for key, value in data.items() if key != "dlg"}
 
     @property
     def attackers(self) -> tuple[int, ...]:
@@ -375,16 +377,23 @@ def _load_data(cfg: ExperimentConfig, repo_root: Path, device: torch.device):
     return train_all.subset(split["val"]), [train_all.subset(indices) for indices in split["clients"]], test
 
 
+RoundHook = Callable[[int, list[int]], None]   # (라운드, 채택된 클라이언트 ID) → 라운드 기록이 끝난 뒤 부름
+
+
 def run_clients(cfg: ExperimentConfig, out_dir: Path, repo_root: Path, server_url: str, plan: ClientPlan,
-                evaluate_test: bool = False, save_every: int = DEFAULT_SAVE_EVERY, start_round: int = 1) -> dict:
+                evaluate_test: bool = False, save_every: int = DEFAULT_SAVE_EVERY, start_round: int = 1,
+                round_hook: RoundHook | None = None) -> dict:
     """결과 폴더 형식은 run_fedavg와 같고, 서버 기록(server_status.json), 클래스별(class_acc.csv)·
     클라이언트별(client_acc.csv) 정확도, 라운드별 전역 모델(models/round_XXX.pt)을 더 남긴다.
 
     cfg.split은 환경의 분할 파일이어야 한다 (레이블 편향 환경은 다른 분할).
     start_round > 1은 재실행: 서버가 저장된 모델로 그 라운드부터 시작해 있어야 하고, cfg.rounds만큼 더 돈다.
+    round_hook: 라운드 기록(rounds.csv 등)을 쓴 뒤 부른다. 대시보드 시연의 DLG가 쓰며, 없으면 동작이 이전과 같다.
     """
     if save_every < 0:
         raise ValueError("save_every는 0 이상이어야 합니다.")
+    if plan.dlg and plan.attack:
+        raise ValueError("모델 역추적(DLG) 조건과 내부자 협력 공격은 함께 켤 수 없습니다 (공격 조건은 하나만).")
     set_seed(cfg.seed)
     device = pick_device()
     val, clients, test = _load_data(cfg, repo_root, device)
@@ -429,11 +438,15 @@ def run_clients(cfg: ExperimentConfig, out_dir: Path, repo_root: Path, server_ur
         if should_save(round_idx, last_round, save_every):
             save_state(snapshot.state, checkpoint_path(out_dir, round_idx))
         rows.append(row)
-        print(" ".join(f"{k}={row[k]}" for k in PRINT_KEYS))
+        print(" ".join(f"{k}={row[k]}" for k in PRINT_KEYS), flush=True)
+        if round_hook is not None:
+            round_hook(round_idx, [r["client"] for r in rows_by_client if r["accepted"] is True])
 
     (out_dir / "server_status.json").write_text(json.dumps(api.status(), indent=2, ensure_ascii=False), encoding="utf-8")
     summary = {"experiment": plan.experiment_id, "env": plan.env_name, "attack": plan.attack, "seed": cfg.seed,
                "aggregator": status["aggregator"], "diverged_round": diverged_round, "rounds_completed": len(rows)}
+    if plan.dlg:   # 대시보드 시연의 DLG 조건만 (기존 결과의 summary.json 형식은 그대로)
+        summary = {**summary, "dlg": True}
     if not rows:
         # 1라운드 집계 직후 전역 모델이 깨진 공격 실험: 비교표에 넣을 정확도가 없다 (run_main 상태 diverged)
         # 재실행이 첫 라운드에 발산했으면 시작 모델(저장된 라운드 모델)이 발산 전 모델이라 테스트 정확도는 아래에서 잰다

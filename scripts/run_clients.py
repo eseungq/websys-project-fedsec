@@ -3,7 +3,8 @@
 예) python scripts/run_clients.py --name demo                      # http://127.0.0.1:8765, 기준 환경, 공격 없음, FedAvg
     python scripts/run_clients.py --name demo --server-url http://127.0.0.1:8800 --rounds 3
     python scripts/run_clients.py --name d1 --env configs/env/delay.yaml --attack --aggregator median
-결과: experiments/<name>/ 에 run_experiment.py와 같은 파일 + server_status.json
+    python scripts/run_clients.py --name g1 --env configs/env/partial.yaml --dlg --rounds 3   # 대시보드 시연용 DLG
+결과: experiments/<name>/ 에 run_experiment.py와 같은 파일 + server_status.json (--dlg면 dlg/ 폴더도)
 서버를 같은 설정(--config·--seed·--env·방어 옵션)으로 새로 띄운 뒤 실행하세요 (다르면 멈춥니다).
 """
 
@@ -13,6 +14,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+from fedsec.attacks.dlg_live import load_live_dlg
 from fedsec.client.program import DEFAULT_SAVE_EVERY, ClientPlan, client_plan, run_clients
 from fedsec.environments.config import EnvConfig, load_env_config
 from fedsec.experiment.config import (
@@ -29,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT
 OVERRIDE_KEYS = ("seed", "rounds", "lr", "momentum", "weight_decay", "local_ep", "local_bs")
 DEFAULT_NUM_CLIENTS = 10
+DLG_CONFIG = "configs/dlg.yaml"
 
 
 def add_experiment_args(parser: argparse.ArgumentParser) -> None:
@@ -117,12 +120,22 @@ def main() -> None:
     add_experiment_args(parser)
     add_scenario_args(parser)
     parser.add_argument("--server-url", default=f"http://{HOST}:{DEFAULT_PORT}", dest="server_url")
+    parser.add_argument("--dlg", action="store_true",
+                        help="대시보드 시연: 서버가 매 라운드 채택된 클라이언트 1명을 역추적 (공모 공격과 함께 쓸 수 없음)")
+    parser.add_argument("--dlg-config", default=DLG_CONFIG, dest="dlg_config", help="DLG 시드·데이터 위치 (레포 루트 기준)")
     args = parser.parse_args()
 
-    cfg, plan, _ = client_setup(args)
+    cfg, plan, attack_defense = client_setup(args)
+    hook = None
+    if args.dlg:
+        if attack_defense.attack:
+            sys.exit("--dlg는 공모 공격(--attack)과 함께 쓸 수 없습니다. 공격 조건은 하나만 고르세요.")
+        plan = replace(plan, dlg=True)
     out_dir = new_out_dir(args.name)
+    if args.dlg:
+        hook = load_live_dlg(out_dir, cfg.seed, ROOT / cfg.split, REPO_ROOT, ROOT / args.dlg_config)
     summary = run_clients(cfg, out_dir, repo_root=REPO_ROOT, server_url=args.server_url, plan=plan,
-                          evaluate_test=args.evaluate_test, save_every=args.save_every)
+                          evaluate_test=args.evaluate_test, save_every=args.save_every, round_hook=hook)
     print(json.dumps(summary, indent=2, ensure_ascii=False))
 
 

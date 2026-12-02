@@ -1,6 +1,12 @@
 """실행형: 같은 Flask 서버의 상태를 새 ServerState로 바꾸고, 가상 클라이언트 프로그램(scripts/run_clients.py)을
 하위 프로세스로 띄운다. 결과는 experiments/live/<시각>-<이름>/ (git 무시). 한 번에 한 실행만.
 
+공격 조건은 세 가지 중 하나다 (환경 4 × 공격 조건 3 = 12조합).
+- normal: 공격 없음. 집계·방어는 FedAvg / 클리핑 / 중앙값
+- attack: 내부자 협력 공격 (악성 2명이 정상 평균 × −5). 집계·방어는 위와 같음
+- dlg: 모델 역추적 시연. 정상 학습 + FedAvg 고정, 서버가 매 라운드 채택된 클라이언트 1명을 역추적
+       (run_clients.py --dlg, fedsec.attacks.dlg_live). 노이즈 σ 3개와 반복 횟수는 고정, 결과는 실행 폴더의 dlg/
+
 create_app(state)는 상태 객체를 하나만 받으므로, 현재 상태에 위임하는 StateHolder를 넘기고 실행마다 바꿔 끼운다.
 서버 상태는 serve.py와 같은 순서(load_config → load_env_config → scenario_policy → initial_global_state)로 만든다.
 """
@@ -16,6 +22,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
+from fedsec.attacks.dlg_live import DLG_DIR, ITERATIONS as DLG_ITERATIONS, ROUNDS_CSV as DLG_ROUNDS_CSV, SIGMAS as DLG_SIGMAS
 from fedsec.environments.config import load_env_config
 from fedsec.experiment.config import AGGREGATORS, load_attack_defense, load_config
 from fedsec.logger.server_log import ServerLog
@@ -24,10 +31,11 @@ from fedsec.server.state import ServerState, initial_global_state
 from web.files import read_csv, read_json, read_yaml
 
 ENVS = ("baseline", "delay", "partial", "label_skew")
-ATTACKS = ("normal", "attack")
+ATTACKS = ("normal", "attack", "dlg")  # 정상 / 내부자 협력 공격 / 모델 역추적
 NUM_CLIENTS = 10                      # run_clients.py의 DEFAULT_NUM_CLIENTS와 같음
 DEFAULT_ROUNDS = 3
 MAX_ROUNDS = 10                       # 시연용: 라운드가 길면 화면 앞에서 기다리기 어려움
+DLG_MAX_ROUNDS = 5                    # DLG는 라운드마다 σ 3개를 복원하므로 복원 15건까지
 MAX_SEED = 9999
 LABEL = re.compile(r"[A-Za-z0-9_-]{1,40}")
 START_KEYS = frozenset({"env", "attack", "aggregator", "seed", "rounds", "name"})
@@ -82,7 +90,10 @@ class LazyServerLog:
 
 def build_server_state(root: Path, env: str, attack: bool, aggregator: str, seed: int | None = None,
                        config_file: str = CONFIG_FILE, log=None) -> ServerState:
-    """serve.py의 main과 같은 설정으로 ServerState를 만든다 (run_clients.py의 서버 설정 대조를 통과하도록)."""
+    """serve.py의 main과 같은 설정으로 ServerState를 만든다 (run_clients.py의 서버 설정 대조를 통과하도록).
+
+    attack은 내부자 협력 공격 여부다. DLG 조건은 서버 쪽에서 보면 정상 실행이므로 False로 만든다.
+    """
     cfg = load_config(root / config_file).with_overrides(seed=seed)
     env_cfg = load_env_config(root / env_file(env))
     attack_defense = load_attack_defense(root / ATTACK_DEFENSE_FILE).with_overrides(attack=attack, aggregator=aggregator)
@@ -97,14 +108,22 @@ def build_server_state(root: Path, env: str, attack: bool, aggregator: str, seed
 @dataclass(frozen=True)
 class LiveParams:
     env: str
-    attack: bool
+    attack: str            # ATTACKS 중 하나
     aggregator: str
     seed: int
     rounds: int
     label: str
 
+    @property
+    def collusion(self) -> bool:
+        return self.attack == "attack"
+
+    @property
+    def dlg(self) -> bool:
+        return self.attack == "dlg"
+
     def to_dict(self) -> dict:
-        return {"env": self.env, "attack": "attack" if self.attack else "normal", "aggregator": self.aggregator,
+        return {"env": self.env, "attack": self.attack, "aggregator": self.aggregator,
                 "seed": self.seed, "rounds": self.rounds, "name": self.label}
 
 
@@ -123,7 +142,10 @@ def _int_in(body: dict, key: str, low: int, high: int, default: int) -> int:
 
 
 def parse_start(body) -> LiveParams:
-    """POST /api/start 본문 검증. 객체가 아니면 TypeError, 모르는 항목·목록 밖 값·범위 밖 정수는 ValueError."""
+    """POST /api/start 본문 검증. 객체가 아니면 TypeError, 모르는 항목·목록 밖 값·범위 밖 정수는 ValueError.
+
+    DLG 조건은 집계가 FedAvg로 고정이고(클리핑·중앙값은 서버가 엿보는 것을 막지 못함), 라운드는 DLG_MAX_ROUNDS까지다.
+    """
     if not isinstance(body, dict):
         raise TypeError("요청 본문은 JSON 객체여야 합니다.")
     unknown = sorted(str(key)[:40] for key in set(body) - START_KEYS)
@@ -132,12 +154,15 @@ def parse_start(body) -> LiveParams:
     env = _choice(body, "env", ENVS, "baseline")
     attack = _choice(body, "attack", ATTACKS, "normal")
     aggregator = _choice(body, "aggregator", AGGREGATORS, "fedavg")
+    if attack == "dlg" and aggregator != "fedavg":
+        raise ValueError("모델 역추적(dlg) 조건의 집계는 fedavg로 고정입니다 (방어는 노이즈 σ).")
+    max_rounds = DLG_MAX_ROUNDS if attack == "dlg" else MAX_ROUNDS
     seed = _int_in(body, "seed", 0, MAX_SEED, 0)
-    rounds = _int_in(body, "rounds", 1, MAX_ROUNDS, DEFAULT_ROUNDS)
+    rounds = _int_in(body, "rounds", 1, max_rounds, min(DEFAULT_ROUNDS, max_rounds))
     label = body.get("name") or f"{env}-{attack}-{aggregator}-s{seed}"
     if not isinstance(label, str) or not LABEL.fullmatch(label):
         raise ValueError("name은 영문·숫자·_·- 1~40자여야 합니다.")
-    return LiveParams(env, attack == "attack", aggregator, seed, rounds, label)
+    return LiveParams(env, attack, aggregator, seed, rounds, label)
 
 
 class LiveBusy(RuntimeError):
@@ -176,10 +201,11 @@ class LiveRunner:
         return next(c for c in candidates if not (self._experiments_dir / c).exists())
 
     def _command(self, run_id: str, params: LiveParams) -> list[str]:
-        return [sys.executable, str(self._root / "scripts" / "run_clients.py"), "--name", run_id,
-                "--server-url", self._server_url, "--config", self._config_file, "--seed", str(params.seed),
-                "--rounds", str(params.rounds), "--env", env_file(params.env),
-                "--attack" if params.attack else "--no-attack", "--aggregator", params.aggregator]
+        command = [sys.executable, str(self._root / "scripts" / "run_clients.py"), "--name", run_id,
+                   "--server-url", self._server_url, "--config", self._config_file, "--seed", str(params.seed),
+                   "--rounds", str(params.rounds), "--env", env_file(params.env),
+                   "--attack" if params.collusion else "--no-attack", "--aggregator", params.aggregator]
+        return [*command, "--dlg"] if params.dlg else command
 
     def _child_env(self) -> dict:
         src = str(self._root / "src")
@@ -192,7 +218,7 @@ class LiveRunner:
                 raise LiveBusy("이미 실행 중입니다. 끝나거나 중지한 뒤 다시 시작하세요.")
             run_id = self._new_run_id(params.label)
             log = LazyServerLog(self._experiments_dir / run_id / "server")
-            state = self._state_factory(self._root, params.env, params.attack, params.aggregator, params.seed,
+            state = self._state_factory(self._root, params.env, params.collusion, params.aggregator, params.seed,
                                         config_file=self._config_file, log=log)
             self._holder.swap(state)
             process = self._popen(self._command(run_id, params), cwd=str(self._root), env=self._child_env(),
@@ -238,6 +264,8 @@ class LiveRunner:
             "clients": read_csv(run_dir / "clients.csv"),
             "plan": config.get("plan") if isinstance(config.get("plan"), dict) else None,
             "summary": read_json(run_dir / "summary.json"),
+            # DLG 조건: 라운드 × σ 복원 기록 (라운드가 끝날 때마다 늘어남)
+            "dlg": read_csv(run_dir / DLG_DIR / DLG_ROUNDS_CSV),
             "server": {key: self._holder.status()[key] for key in ("round", "model_version", "pending")},
             "log_tail": list(run.log_tail),
             "max_rounds": MAX_ROUNDS,

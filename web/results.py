@@ -1,23 +1,28 @@
 """조회형: experiments/ 아래 결과 폴더를 찾고 읽는다 (파일을 쓰지 않음).
 
-결과 폴더는 summary.json이 있는 폴더다 (models/, dlg_images/, *.partial 아래는 보지 않음).
+결과 폴더는 summary.json이 있는 폴더다 (models/, dlg_images/, dlg/, *.partial 아래는 보지 않음).
 재실행 도구의 결과(experiments/6_replay/<name>/)는 같은 파일에 replay.json이 더 있다.
+실행형의 DLG 조건 결과는 결과 폴더 안 dlg/에 복원 기록(dlg_rounds.csv)과 원본·복원 PNG가 더 있다.
 """
 
 import os
+import re
 from pathlib import Path
 
+from fedsec.attacks.dlg_live import DLG_DIR, ROUNDS_CSV as DLG_ROUNDS_CSV
 from fedsec.experiment.comparison import (
     AGG_NAMES,
     ATTACK_NAMES,
     CONDITIONS,
     METRIC_NAMES,
 )
-from web.files import NotFound, read_csv, read_json, read_yaml, resolve_inside
+from web.files import NotFound, PathRejected, read_csv, read_json, read_yaml, resolve_inside
 
-SKIP_DIRS = frozenset({"models", "dlg_images", "logs"})
+SKIP_DIRS = frozenset({"models", "dlg_images", "logs", DLG_DIR})
+# fedsec.attacks.dlg_live의 original_name·reconstructed_name 규칙 (r001_c2_img1234_original.png, ..._sigma0.01.png)
+LIVE_DLG_IMAGE = re.compile(r"r[0-9]{3,4}_c[0-9]{1,3}_img[0-9]{1,6}_(original|sigma[0-9.e+-]{1,16})\.png")
 PARTIAL_SUFFIX = ".partial"
-SUMMARY_KEYS = ("env", "attack", "aggregator", "seed", "rounds_completed", "final_val_acc", "final_test_acc",
+SUMMARY_KEYS = ("env", "attack", "dlg", "aggregator", "seed", "rounds_completed", "final_val_acc", "final_test_acc",
                 "diverged_round", "runner")
 MAIN_DIR = "4_main"
 TABLES_DIR = "_tables"
@@ -96,11 +101,24 @@ def read_run_files(experiments_dir: Path, run_dir: Path) -> dict:
         "class_acc": _last_round(read_csv(run_dir / "class_acc.csv")),
         "client_acc": _last_round(read_csv(run_dir / "client_acc.csv")),
         "exclusions": read_csv(run_dir / "server" / "exclusions.csv"),
+        "dlg": read_csv(run_dir / DLG_DIR / DLG_ROUNDS_CSV),   # DLG 조건이 아니면 빈 목록
     }
 
 
 def run_detail(experiments_dir: Path, run_id: str) -> dict:
     return read_run_files(experiments_dir, run_dir_for(experiments_dir, run_id))
+
+
+def live_dlg_image_path(experiments_dir: Path, run_id: str, filename: str) -> Path:
+    """실행 폴더 dlg/ 안의 원본·복원 PNG. 결과 폴더·이름 규칙·위치를 모두 확인한다."""
+    if not LIVE_DLG_IMAGE.fullmatch(filename or ""):
+        raise PathRejected("허용하지 않은 이미지 이름입니다.")
+    run_dir = run_dir_for(experiments_dir, run_id)
+    root = experiments_dir.resolve()
+    path = resolve_inside(root, (run_dir / DLG_DIR / filename).relative_to(root).as_posix())
+    if not path.is_file():
+        raise NotFound(f"이미지가 없습니다: {filename}")
+    return path
 
 
 def _accuracy_table(runs_rows: list[dict]) -> list[dict]:

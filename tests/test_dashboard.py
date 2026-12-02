@@ -249,8 +249,9 @@ def test_browse_mode_does_not_write_into_experiments(setup, experiments):
 # ---- 실행형 ----
 
 @pytest.mark.parametrize("body", [
-    {"env": "../x"}, {"attack": "dlg"}, {"aggregator": "krum"}, {"seed": -1}, {"seed": 1.5}, {"seed": "1"},
+    {"env": "../x"}, {"attack": "krum"}, {"aggregator": "krum"}, {"seed": -1}, {"seed": 1.5}, {"seed": "1"},
     {"seed": True}, {"rounds": 0}, {"rounds": 11}, {"name": "../evil"}, {"name": "a" * 41}, {"extra": 1}, [1, 2],
+    {"attack": "dlg", "aggregator": "median"}, {"attack": "dlg", "aggregator": "clip_fedavg"}, {"attack": "dlg", "rounds": 6},
 ])
 def test_parse_start_rejects_bad_input(body):
     with pytest.raises((TypeError, ValueError)):
@@ -260,7 +261,8 @@ def test_parse_start_rejects_bad_input(body):
 def test_parse_start_defaults():
     params = parse_start({})
 
-    assert (params.env, params.attack, params.aggregator, params.seed, params.rounds) == ("baseline", False, "fedavg", 0, 3)
+    assert (params.env, params.attack, params.aggregator, params.seed, params.rounds) == ("baseline", "normal", "fedavg", 0, 3)
+    assert not params.collusion and not params.dlg
     assert params.label == "baseline-normal-fedavg-s0"
 
 
@@ -386,3 +388,123 @@ def test_built_state_passes_client_server_check(env, attack, aggregator):
     plan = client_plan("live/x", env_cfg, attack_defense, cfg.seed, 10)
 
     check_server(state.status(), replace(cfg, split=env_cfg.split), 10, plan)   # 다르면 RuntimeError
+
+
+# ---- 공격 조건 3개: 정상 / 내부자 협력 공격 / 모델 역추적(DLG) ----
+
+def test_parse_start_accepts_dlg_with_fedavg_up_to_five_rounds():
+    params = parse_start({"attack": "dlg", "rounds": 5, "env": "partial"})
+
+    assert params.dlg and not params.collusion
+    assert (params.aggregator, params.rounds, params.label) == ("fedavg", 5, "partial-dlg-fedavg-s0")
+
+
+def recording_setup(experiments):
+    """서버 상태를 만들 때 받은 인자(공모 공격 여부 등)를 기록하는 LiveRunner."""
+    holder = StateHolder(tiny_state())
+    processes, built = [], []
+
+    def popen(command, **kwargs):
+        processes.append(FakeProcess(command, **kwargs))
+        return processes[-1]
+
+    def factory(root, env, attack, aggregator, seed, **kwargs):
+        built.append({"env": env, "attack": attack, "aggregator": aggregator, "seed": seed})
+        return tiny_state(root, env)
+
+    runner = LiveRunner(holder, ROOT, experiments, "http://127.0.0.1:8765", popen=popen, state_factory=factory)
+    app = create_app(holder)
+    app.register_blueprint(create_dashboard(experiments, runner))
+    return app.test_client(), processes, built
+
+
+@pytest.mark.parametrize("attack,collusion_flag,dlg_flag", [
+    ("normal", "--no-attack", False), ("attack", "--attack", False), ("dlg", "--no-attack", True)])
+def test_start_passes_attack_condition_to_server_and_clients(experiments, attack, collusion_flag, dlg_flag):
+    client, processes, built = recording_setup(experiments)
+
+    response = client.post("/api/start", json={"env": "delay", "attack": attack, "rounds": 2})
+
+    assert response.status_code == 200
+    command = processes[0].command
+    assert collusion_flag in command and ("--dlg" in command) is dlg_flag
+    assert command[command.index("--aggregator") + 1] == "fedavg"
+    assert built == [{"env": "delay", "attack": attack == "attack", "aggregator": "fedavg", "seed": 0}]   # DLG는 서버 쪽 정상
+
+
+def test_standalone_dlg_start_is_gone(setup):
+    client, processes, _ = setup
+
+    assert client.post("/api/dlg/start", json={}).status_code in (404, 405)
+    assert processes == []
+
+
+def write_live_dlg(run_dir, rounds=1):
+    rows = ["round,victim,image_index,label,class,sigma,iterations,diverged,mse,pred_label,label_correct,seconds,"
+            "original,reconstructed"]
+    for r in range(1, rounds + 1):
+        for sigma in ("0.0", "0.01", "0.1"):
+            name = f"r{r:03d}_c4_img120_sigma{float(sigma):g}.png"
+            rows.append(f"{r},4,120,3,cat,{sigma},100,False,0.01,3,True,1.5,r{r:03d}_c4_img120_original.png,{name}")
+    write(run_dir / "dlg" / "dlg_rounds.csv", "\n".join(rows) + "\n")
+    (run_dir / "dlg" / "r001_c4_img120_original.png").write_bytes(b"\x89PNG fake")
+
+
+def test_status_reports_dlg_rows_of_running_dlg_run(setup, experiments):
+    client, _, _ = setup
+    run_id = data_of(client.post("/api/start", json={"attack": "dlg", "rounds": 2}))["data"]["run_id"]
+    make_run(experiments / run_id, {"final_val_acc": 0.5}, rounds=1)
+    write_live_dlg(experiments / run_id)
+
+    status = data_of(client.get("/api/status"))["data"]
+
+    assert status["params"]["attack"] == "dlg"
+    assert [(row["round"], row["sigma"], row["victim"]) for row in status["dlg"]] == [(1, 0.0, 4), (1, 0.01, 4), (1, 0.1, 4)]
+
+
+def test_run_detail_includes_dlg_rows_and_serves_live_dlg_images(setup, experiments):
+    client, _, _ = setup
+    run_dir = experiments / "live" / "20261203-120000-dlg"
+    make_run(run_dir, {"final_val_acc": 0.5}, rounds=2)
+    write_live_dlg(run_dir, rounds=2)
+
+    detail = data_of(client.get("/api/runs/live/20261203-120000-dlg"))["data"]
+    image = client.get("/api/run-dlg/live/20261203-120000-dlg/r001_c4_img120_original.png")
+    missing = client.get("/api/run-dlg/live/20261203-120000-dlg/r002_c4_img120_original.png")
+
+    assert len(detail["dlg"]) == 6 and detail["dlg"][0]["reconstructed"] == "r001_c4_img120_sigma0.png"
+    assert image.status_code == 200 and image.mimetype == "image/png"
+    assert missing.status_code == 404
+    assert "live/20261203-120000-dlg" in [run["id"] for run in data_of(client.get("/api/runs"))["data"]]
+
+
+@pytest.mark.parametrize("path", [
+    "/api/run-dlg/live/20261203-120000-dlg/summary.json",          # 이름 규칙 밖
+    "/api/run-dlg/live/20261203-120000-dlg/..%2Fsummary.json",
+    "/api/run-dlg/../secret.txt/r001_c4_img120_original.png",
+    "/api/run-dlg/live/nothing/r001_c4_img120_original.png",       # 없는 결과 폴더
+])
+def test_live_dlg_image_rejects_other_files(setup, experiments, path):
+    client, _, _ = setup
+    make_run(experiments / "live" / "20261203-120000-dlg", {"final_val_acc": 0.5})
+
+    response = client.get(path)
+
+    assert response.status_code in (400, 404)
+    assert response.mimetype != "image/png"
+
+
+def test_run_detail_has_empty_dlg_for_other_conditions(setup):
+    client, _, _ = setup
+
+    assert data_of(client.get("/api/runs/4_main/baseline-attack-fedavg-s0"))["data"]["dlg"] == []
+
+
+def test_index_page_offers_three_attack_conditions(setup):
+    client, _, _ = setup
+
+    page = client.get("/").data.decode()
+
+    for value in ("normal", "dlg", "attack"):
+        assert f'name="attack" value="{value}"' in page
+    assert 'name="kind"' not in page and 'id="defense-dlg"' in page and 'id="run-dlg-section"' in page

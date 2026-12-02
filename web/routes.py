@@ -4,6 +4,7 @@
 
 - 조회형: experiments/ 아래 결과 폴더·비교표·DLG 결과를 읽기만 한다 (/api/runs, /api/comparison, /api/dlg)
 - 실행형: /api/start → 서버 상태를 새로 만들고 run_clients.py를 하위 프로세스로 실행, /api/status, /api/stop
+  공격 조건은 정상·내부자 협력 공격·모델 역추적(DLG) 중 하나. DLG 조건의 원본·복원 이미지는 /api/run-dlg/
 모든 응답은 연합학습 API와 같은 {"ok", "data", "error"} 형식이다. Host 검사와 POST의 JSON 강제는 앱의
 before_request가 이 Blueprint에도 그대로 적용한다.
 """
@@ -18,9 +19,18 @@ from web.results import (
     comparison,
     comparison_chart,
     discover_runs,
+    live_dlg_image_path,
     run_detail,
 )
-from web.run import MAX_ROUNDS, LiveBusy, LiveRunner, parse_start
+from web.run import (
+    DLG_ITERATIONS,
+    DLG_MAX_ROUNDS,
+    DLG_SIGMAS,
+    MAX_ROUNDS,
+    LiveBusy,
+    LiveRunner,
+    parse_start,
+)
 
 # 페이지와 정적 파일은 같은 출처에서만 불러온다 (외부 CDN 없음, 인라인 스크립트 없음)
 PAGE_CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -54,7 +64,9 @@ def create_dashboard(experiments_dir: Path, live: LiveRunner) -> Blueprint:
 
     @bp.get("/")
     def index():
-        return render_template("index.html", max_rounds=MAX_ROUNDS)
+        return render_template("index.html", max_rounds=MAX_ROUNDS, dlg_max_rounds=DLG_MAX_ROUNDS,
+                               dlg_sigmas=" / ".join(f"{s:g}" for s in DLG_SIGMAS), dlg_sigma_count=len(DLG_SIGMAS),
+                               dlg_iterations=DLG_ITERATIONS)
 
     @bp.get("/api/runs")
     def runs():
@@ -94,6 +106,11 @@ def create_dashboard(experiments_dir: Path, live: LiveRunner) -> Blueprint:
             return _reply(None, str(error), 409)
         except (ValueError, OSError) as error:   # 설정 파일 오류, 프로세스 시작 실패
             return _reply(None, f"실행을 시작하지 못했습니다: {error}", 500)
+
+    @bp.get("/api/run-dlg/<path:run_id>/<filename>")
+    def run_dlg_image(run_id: str, filename: str):
+        """실행형 DLG 조건의 원본·복원 PNG (결과 폴더 안 dlg/)."""
+        return send_file(live_dlg_image_path(experiments_dir, run_id, filename), mimetype="image/png")
 
     @bp.get("/api/status")
     def status():

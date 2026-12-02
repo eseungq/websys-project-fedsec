@@ -51,7 +51,7 @@
         </section>
       </div>
 
-      <!-- 실행형: 같은 서버의 상태를 새로 만들고 run_clients.py를 띄움 -->
+      <!-- 실행형: 같은 서버의 상태를 새로 만들고 run_clients.py를 띄움 (환경 4 × 공격 조건 3) -->
       <div id="panel-live" class="hidden">
         <section class="control-group">
           <h2 class="group-title">1. 운영 환경 (4종)</h2>
@@ -86,7 +86,7 @@
         </section>
 
         <section class="control-group">
-          <h2 class="group-title">2. 공격</h2>
+          <h2 class="group-title">2. 공격 조건</h2>
           <label class="radio-card">
             <input type="radio" name="attack" value="normal" checked />
             <div>
@@ -95,22 +95,35 @@
             </div>
           </label>
           <label class="radio-card">
+            <input type="radio" name="attack" value="dlg" />
+            <div>
+              <div class="radio-title">모델 역추적 공격 (DLG)</div>
+              <div class="radio-desc">서버가 매 라운드 채택된 클라이언트 1명의 이미지를 복원</div>
+            </div>
+          </label>
+          <label class="radio-card">
             <input type="radio" name="attack" value="attack" />
             <div>
-              <div class="radio-title">내부자 공모 공격 (2명)</div>
+              <div class="radio-title">내부자 협력 공격 (2명)</div>
               <div class="radio-desc">악성 2명이 정상 평균의 −5배를 제출</div>
             </div>
           </label>
         </section>
 
         <section class="control-group">
-          <h2 class="group-title">3. 집계·방어</h2>
-          <select id="aggregator-select" class="form-select" aria-label="집계 방식">
-            <option value="fedavg">방어 없음 (FedAvg)</option>
-            <option value="clip_fedavg">L2 노름 클리핑 + FedAvg</option>
-            <option value="median">좌표별 중앙값</option>
-          </select>
-          <p class="helper-text">* 방어 함수에는 악성 ID 정답이 전달되지 않습니다.</p>
+          <h2 class="group-title">3. 방어</h2>
+          <div id="defense-aggregator">
+            <select id="aggregator-select" class="form-select" aria-label="집계 방식">
+              <option value="fedavg">방어 없음 (FedAvg)</option>
+              <option value="clip_fedavg">L2 노름 클리핑 + FedAvg</option>
+              <option value="median">좌표별 중앙값</option>
+            </select>
+            <p class="helper-text">* 방어 함수에는 악성 ID 정답이 전달되지 않습니다.</p>
+          </div>
+          <div id="defense-dlg" class="info-note hidden">
+            <div>노이즈 σ <strong>{{ dlg_sigmas }}</strong>를 같은 피해자에게 모두 적용해 나란히 비교합니다.</div>
+            <div class="helper-text">복원 {{ dlg_iterations }}회 고정 · 집계 FedAvg 고정 (클리핑·중앙값은 서버가 엿보는 것을 막지 못함)</div>
+          </div>
         </section>
 
         <section class="control-group">
@@ -121,10 +134,12 @@
               <input type="number" id="seed-input" class="form-input" value="0" min="0" max="9999" />
             </div>
             <div class="input-col">
-              <label for="rounds-input">Rounds (1~{{ max_rounds }})</label>
-              <input type="number" id="rounds-input" class="form-input" value="3" min="1" max="{{ max_rounds }}" />
+              <label for="rounds-input" id="rounds-label">Rounds (1~{{ max_rounds }})</label>
+              <input type="number" id="rounds-input" class="form-input" value="3" min="1" max="{{ max_rounds }}"
+                     data-max="{{ max_rounds }}" data-dlg-max="{{ dlg_max_rounds }}" data-dlg-sigmas="{{ dlg_sigma_count }}" />
             </div>
           </div>
+          <p id="dlg-estimate" class="helper-text hidden">-</p>
         </section>
 
         <div class="action-buttons">
@@ -153,7 +168,7 @@
           <div class="kpi-sub" id="kpi-participation-sub">전체 라운드 합계: -</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">채택된 악성 비율 (마지막 라운드)</div>
+          <div class="kpi-label" id="kpi-third-label">채택된 악성 비율 (마지막 라운드)</div>
           <div class="kpi-value" id="kpi-mal-ratio">-</div>
           <div class="kpi-sub" id="kpi-mal-sub">전체 악성 비율: -</div>
         </div>
@@ -255,6 +270,19 @@
         </div>
 
         <div id="tab-dlg" class="tab-content">
+          <!-- 지금 연 결과가 DLG 조건(실행형)일 때만 보인다 -->
+          <div id="run-dlg-section" class="hidden">
+            <div class="section-subtitle">이번 실행: 라운드별 피해자 복원 (σ별 MSE · 레이블 복원)</div>
+            <p class="panel-desc mb-12">서버가 매 라운드 채택된 클라이언트 중 1명을 골라, 같은 그래디언트에 노이즈 σ를 달리 넣어 복원했습니다. 원본은 MSE 계산에만 쓰였습니다.
+              복원이 시작값 때문에 멈추면(최적화 정체) 공격자가 시작값을 바꿔 최대 8번까지 시도합니다.</p>
+            <div class="table-scroll mb-12">
+              <table class="data-table dlg-round-table">
+                <thead id="run-dlg-thead"></thead>
+                <tbody id="run-dlg-tbody"></tbody>
+              </table>
+            </div>
+            <div class="section-subtitle">저장된 DLG 실험</div>
+          </div>
           <p class="panel-desc mb-12">experiments/3_dlg/의 결과입니다. 원본은 공격 입력이 아니며 복원 뒤 MSE 계산에만 쓰였습니다.</p>
           <select id="dlg-select" class="form-select mb-12" aria-label="DLG 실험"></select>
           <div class="table-scroll">
