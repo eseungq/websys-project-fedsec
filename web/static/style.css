@@ -210,6 +210,16 @@ body {
   margin-top: 6px;
 }
 
+/* 실행형: DLG 조건을 고르면 집계 선택 대신 보이는 고정 방어 안내 */
+.info-note {
+  padding: 9px 11px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--primary-soft);
+  font-size: 12px;
+  color: var(--text-main);
+}
+
 .input-row {
   display: flex;
   gap: 10px;
@@ -416,6 +426,52 @@ body {
 .client-card.state-delayed {
   border-color: #fcd34d;
   background: var(--amber-soft);
+}
+
+/* 실행 중인 라운드: 학습을 끝내고 제출을 기다리는 클라이언트, 아직 차례가 안 온 클라이언트 */
+.client-card.state-trained {
+  border-color: var(--emerald);
+  background: #fff;
+}
+
+.state-trained .client-status-text {
+  color: #047857;
+}
+
+.client-card.state-waiting .client-status-text {
+  color: var(--text-sub);
+}
+
+/* DLG 조건: 이번 라운드 피해자 (복원됨) */
+.client-card.state-victim {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.state-victim .client-status-text {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.client-dlg-thumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.client-thumb {
+  width: 40px;
+  height: 40px;
+  image-rendering: pixelated;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: #fff;
+}
+
+.client-thumb-arrow {
+  font-size: 11px;
+  color: var(--text-sub);
 }
 
 .client-card.state-unselected {
@@ -917,4 +973,27 @@ body {
   .client-grid { grid-template-columns: repeat(2, 1fr); }
   .charts-two-col, .info-grid, .dlg-grid { grid-template-columns: 1fr; }
   .topbar { flex-direction: column; align-items: flex-start; gap: 8px; }
+}
+/* 3번 탭: 실행형 DLG 조건의 라운드 × σ 표 */
+.dlg-round-table td {
+  vertical-align: top;
+}
+
+.dlg-cell {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-sub);
+  text-align: center;
+}
+
+.dlg-cell-img {
+  width: 64px;
+  height: 64px;
+  image-rendering: pixelated;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
 }

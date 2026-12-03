@@ -1,5 +1,6 @@
 // 안태현 PR #8 대시보드(MIT)를 바탕으로 이 엔진에 맞게 다시 작성 (라이선스: web/LICENSE-dashboard)
 // 조회형(결과 폴더 보기)과 실행형(/api/start·status·stop) 화면 제어. DOM은 createElement·textContent로만 만든다.
+// 실행형은 환경 4개 × 공격 조건 3개(정상 / 모델 역추적 / 내부자 협력 공격) 중 하나를 /api/start로 실행한다.
 "use strict";
 
 const POLL_MS = 1000;
@@ -26,8 +27,9 @@ let dlgRuns = [];
 
 document.addEventListener("DOMContentLoaded", () => {
   bindEvents();
-  renderRun({ id: "-", summary: null, plan: null, replay: null, rounds: [], clients: [], class_acc: [], client_acc: [], exclusions: [] });
+  renderRun({ id: "-", summary: null, plan: null, replay: null, rounds: [], clients: [], class_acc: [], client_acc: [], exclusions: [], dlg: [] });
   setText("view-title", "왼쪽에서 결과 폴더를 고르거나 시연 실행을 시작하세요.");
+  updateAttackControls();
   loadRuns();
   loadDlg();
   loadComparison();
@@ -47,6 +49,36 @@ function bindEvents() {
   byId("btn-start").addEventListener("click", startLive);
   byId("btn-stop").addEventListener("click", stopLive);
   byId("dlg-select").addEventListener("change", () => renderDlgRun(byId("dlg-select").value));
+  document.querySelectorAll('input[name="attack"]').forEach((input) => input.addEventListener("change", updateAttackControls));
+  byId("rounds-input").addEventListener("input", updateDlgEstimate);
+}
+
+function selectedAttack() {
+  return document.querySelector('input[name="attack"]:checked').value;
+}
+
+// 공격 조건에 맞는 방어만 보인다: 정상·내부자 공격은 집계 방식, DLG는 고정된 노이즈 σ 안내 (라운드 상한도 다름)
+function updateAttackControls() {
+  const dlg = selectedAttack() === "dlg";
+  byId("defense-aggregator").classList.toggle("hidden", dlg);
+  byId("defense-dlg").classList.toggle("hidden", !dlg);
+  const input = byId("rounds-input");
+  const max = Number(dlg ? input.dataset.dlgMax : input.dataset.max);
+  input.max = String(max);
+  if (readInt("rounds-input") > max) input.value = String(max);
+  setText("rounds-label", `Rounds (1~${max})`);
+  byId("dlg-estimate").classList.toggle("hidden", !dlg);
+  updateDlgEstimate();
+  showError("");
+}
+
+function updateDlgEstimate() {
+  const input = byId("rounds-input");
+  const rounds = readInt("rounds-input");
+  const sigmas = Number(input.dataset.dlgSigmas);
+  setText("dlg-estimate", Number.isInteger(rounds)
+    ? `복원 ${rounds * sigmas}건 (${rounds}라운드 × σ ${sigmas}개) · 복원 1건에 약 5~30초 (PC 성능과 재시도 횟수에 따라 다름)`
+    : "-");
 }
 
 function setMode(mode) {
@@ -84,7 +116,7 @@ async function loadRuns() {
 }
 
 function runMeta(run) {
-  const attack = run.attack === true ? "공격" : run.attack === false ? "정상" : null;
+  const attack = run.dlg === true ? "모델 역추적" : run.attack === true ? "공격" : run.attack === false ? "정상" : null;
   const acc = isNum(run.final_test_acc) ? `테스트 ${pct(run.final_test_acc)}` : isNum(run.final_val_acc) ? `검증 ${pct(run.final_val_acc)}` : null;
   const diverged = isNum(run.diverged_round) ? `R${run.diverged_round} 발산` : null;
   return [run.env, attack, run.aggregator, isNum(run.seed) ? `s${run.seed}` : null, acc, diverged, run.replay ? "재실행" : null]
@@ -117,7 +149,8 @@ async function openRun(runId) {
     const detail = await api(`/api/runs/${encodePath(runId)}`);
     if (seq !== openSeq || selectedRunId !== runId) return;
     renderRun(detail, { live: runId.startsWith("live/") });
-    document.querySelector('.tab-btn[data-tab="tab-trends"]').click();
+    const tab = attackCondition(detail) === "dlg" ? "tab-dlg" : "tab-trends";
+    document.querySelector(`.tab-btn[data-tab="${tab}"]`).click();
   } catch (err) {
     if (seq !== openSeq || selectedRunId !== runId) return;
     setText("view-title", `결과를 읽지 못했습니다: ${err.message}`);
@@ -138,7 +171,9 @@ function renderReplayList() {
 }
 
 // ---- DLG 탭 ----
-async function loadDlg() {
+// selectId: 목록을 다시 읽은 뒤 고를 실험 (방금 끝난 실행형 DLG). 없으면 지금 고른 것, 그것도 없으면 첫 번째
+async function loadDlg(selectId) {
+  const current = selectId || byId("dlg-select").value;
   try {
     dlgRuns = await api("/api/dlg");
   } catch (err) {
@@ -147,8 +182,13 @@ async function loadDlg() {
   }
   const select = clear(byId("dlg-select"));
   dlgRuns.forEach((run) => select.appendChild(el("option", { text: run.id, attrs: { value: run.id } })));
-  if (dlgRuns.length) renderDlgRun(dlgRuns[0].id);
-  else fillRows("dlg-tbody", [], "experiments/3_dlg/에 결과가 없습니다.", 8);
+  if (!dlgRuns.length) {
+    fillRows("dlg-tbody", [], "experiments/3_dlg/에 결과가 없습니다.", 8);
+    return;
+  }
+  const chosen = dlgRuns.some((r) => r.id === current) ? current : dlgRuns[0].id;
+  select.value = chosen;
+  renderDlgRun(chosen);
 }
 
 function dlgImage(runId, name, alt, className = "dlg-thumb") {
@@ -276,10 +316,11 @@ function readInt(id) {
 
 async function startLive() {
   showError("");
+  const attack = selectedAttack();
   const body = {
     env: document.querySelector('input[name="env"]:checked').value,
-    attack: document.querySelector('input[name="attack"]:checked').value,
-    aggregator: byId("aggregator-select").value,
+    attack,
+    aggregator: attack === "dlg" ? "fedavg" : byId("aggregator-select").value,
     seed: readInt("seed-input"),
     rounds: readInt("rounds-input"),
   };
@@ -292,7 +333,7 @@ async function startLive() {
     const started = await api("/api/start", body);
     selectedRunId = started.run_id;
     liveRunId = started.run_id;   // 첫 응답이 이미 완료여도 끝 처리를 하도록
-    document.querySelector('.tab-btn[data-tab="tab-trends"]').click();
+    document.querySelector(`.tab-btn[data-tab="${attack === "dlg" ? "tab-dlg" : "tab-trends"}"]`).click();
     pollStatus();
   } catch (err) {
     showError(err.message);
@@ -312,7 +353,14 @@ async function stopLive() {
 function renderStatusPill(status) {
   const pill = byId("status-pill");
   pill.className = `status-pill status-${status.state}`;
-  const progress = status.run_id ? ` (Round ${status.rounds_done} / ${status.rounds_total})` : "";
+  let progress = status.run_id ? ` (Round ${status.rounds_done} / ${status.rounds_total}` : "";
+  if (status.run_id && isDlgStatus(status)) {
+    const rounds = new Set((status.dlg || []).map((r) => r.round)).size;
+    progress += ` · DLG 복원 ${rounds} / ${status.rounds_total}`;
+  }
+  const live = status.state === "running" ? status.progress : null;
+  if (live && live.phase === "training" && isNum(live.current)) progress += ` · Client #${live.current} 학습 중`;
+  if (progress) progress += ")";
   pill.textContent = `${STATUS_TEXT[status.state] || status.state}${progress}`;
   byId("btn-start").disabled = status.state === "running";
   byId("btn-stop").disabled = status.state !== "running";
@@ -320,7 +368,8 @@ function renderStatusPill(status) {
 
 function renderLogTail(status) {
   const box = byId("log-tail");
-  const show = status.state === "error" || status.state === "stopped";
+  // DLG 조건은 라운드마다 복원 결과(MSE)를 한 줄씩 출력하므로 진행 중에도 보여 준다 (시연용)
+  const show = status.state === "error" || status.state === "stopped" || (isDlgStatus(status) && currentMode === "live");
   box.textContent = show ? (status.log_tail || []).join("\n") : "";
   box.classList.toggle("hidden", !show || !box.textContent);
 }
@@ -365,6 +414,10 @@ async function pollStatus() {
   }
 }
 
+function isDlgStatus(status) {
+  return Boolean(status.params && status.params.attack === "dlg");
+}
+
 // 실행형 화면: 진행 중이면 상태 응답으로 그리고, 끝난 실행은 상세 결과로 연다 (조회형에서 고른 결과와 무관)
 function showLiveRun(status, running) {
   // 진행 중이거나, 한 라운드도 못 끝내고 멈춘 실행(상세 결과가 없음)은 상태 응답으로 그린다
@@ -372,7 +425,8 @@ function showLiveRun(status, running) {
     selectedRunId = status.run_id;
     openSeq += 1;   // 대기 중인 이전 결과 상세 응답이 이 화면을 덮지 않게
     renderRun({ id: status.run_id, summary: status.summary, plan: status.plan, replay: null, rounds: status.rounds,
-      clients: status.clients, class_acc: [], client_acc: [], exclusions: [] }, { live: true, running });
+      clients: status.clients, class_acc: [], client_acc: [], exclusions: [], dlg: status.dlg || [],
+      params: status.params, progress: status.progress }, { live: true, running });
     setText("real-time", `${status.elapsed_sec.toFixed(1)}s`);
   } else if (status.rounds_done > 0 && (selectedRunId !== status.run_id || liveRunId === null)) {
     // 끝 처리가 남은 실행(liveRunId)은 pollStatus의 완료 처리가 열므로 중복으로 열지 않는다
