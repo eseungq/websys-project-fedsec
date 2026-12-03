@@ -37,7 +37,7 @@ curl -s http://127.0.0.1:8765/status
 | `GET /api/dlg/<실험>/images/<파일>` | | 원본·복원 이미지 PNG |
 | `GET /api/run-dlg/<실행>/<파일>` | | 실행형 DLG 조건의 원본·복원 이미지 PNG (결과 폴더 안 `dlg/`) |
 | `POST /api/start` | `{"env", "attack", "aggregator", "seed", "rounds", "name"}` (모두 선택) | `{"run_id": "live/<시각>-<이름>", "params"}` |
-| `GET /api/status` | | 실행형 진행 상황: `state`(idle, running, completed, stopped, error), 요청 값 `params`, 끝난 라운드, 라운드 기록, 모든 라운드의 클라이언트 기록, `dlg`(DLG 조건의 복원 기록), 서버 라운드, 출력 마지막 줄들 |
+| `GET /api/status` | | 실행형 진행 상황: `state`(idle, running, completed, stopped, error), 요청 값 `params`, 끝난 라운드, 라운드 기록, 모든 라운드의 클라이언트 기록, `dlg`(DLG 조건의 복원 기록), `progress`(진행 중인 라운드·학습 중인 클라이언트·학습을 끝낸 클라이언트·단계·DLG 복원 단계, 실행 폴더의 `progress.json`), 서버 라운드, 출력 마지막 줄들 |
 | `POST /api/stop` | `{}` | `{"stopped": true, "run_id"}` 또는 `{"stopped": false}` |
 
 `/api/start` 입력:
