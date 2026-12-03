@@ -122,21 +122,55 @@ function dlgClientState(row, victimRow) {
   return { cls: "state-delayed", text: `▲ 제외 (${row.reason ?? "-"}) · 공격 불가` };
 }
 
+// 실행 중인 라운드(아직 clients.csv에 없음): progress.json으로 클라이언트마다 학습 진행을 보여 준다
+function liveTrainingState(progress, cid) {
+  if (!(progress.participants || []).includes(cid)) return { cls: "state-unselected", text: "— 이번 라운드 미선택" };
+  if (progress.current === cid) return { cls: "state-training", text: "◉ 로컬 학습 중…" };
+  if ((progress.trained || []).includes(cid)) {
+    return progress.phase === "submitting"
+      ? { cls: "state-trained", text: "⇪ 서버에 제출 중" }
+      : { cls: "state-trained", text: "✓ 학습 완료 · 제출 대기" };
+  }
+  return { cls: "state-waiting", text: "○ 학습 대기" };
+}
+
+// DLG 복원이 진행 중인 피해자 (복원 기록은 σ 3개가 모두 끝나야 생긴다)
+function dlgInProgressState(progress, roundNumber, cid) {
+  const dlg = progress && progress.phase === "dlg" ? progress.dlg : null;
+  if (!dlg || dlg.finished || dlg.round !== roundNumber || dlg.victim !== cid) return null;
+  const sigma = isNum(dlg.sigma) ? `σ = ${dlg.sigma}` : "준비";
+  const attempt = isNum(dlg.attempt) && dlg.attempt > 1 ? `, 시작값 ${dlg.attempt}번째 시도` : "";
+  return { cls: "state-victim", text: `◆ 복원 중… (${sigma}${attempt}) · ${(dlg.done || []).length}/3` };
+}
+
 function renderClientGrid(detail, running, condition) {
   const grid = clear(byId("client-grid"));
   const plan = detail.plan || {};
   const malicious = new Set(condition === "attack" ? plan.malicious || [] : []);
   const delayed = new Set(plan.delayed || []);
   const lastRound = lastRow(detail.rounds);
+  const progress = running ? detail.progress : null;
+  const inFlight = Boolean(progress && isNum(progress.round) && (!lastRound || progress.round > lastRound.round)
+    && (progress.phase === "training" || progress.phase === "submitting"));
   const rows = new Map(detail.clients
     .filter((r) => lastRound && r.round === lastRound.round)
     .map((r) => [r.client, r]));
   // 피해자 표시는 마지막 라운드의 복원이 끝난 뒤에 생긴다 (복원은 라운드 기록 다음에 돈다)
-  const dlgRows = (detail.dlg || []).filter((r) => lastRound && r.round === lastRound.round);
+  const dlgRows = inFlight ? [] : (detail.dlg || []).filter((r) => lastRound && r.round === lastRound.round);
   for (let cid = 0; cid < NUM_CLIENTS; cid += 1) {
     const victimRows = dlgRows.filter((r) => r.victim === cid);
-    const dlgState = condition === "dlg" ? dlgClientState(rows.get(cid), victimRows[0]) : null;
-    const state = dlgState || clientState(rows.get(cid), running);
+    let state;
+    if (inFlight) {
+      state = liveTrainingState(progress, cid);
+    } else if (running && !lastRound && !progress) {
+      // 실행 직후: 데이터·모델을 불러오는 동안 (첫 클라이언트가 학습을 시작하면 progress.json이 생긴다)
+      state = { cls: "state-waiting", text: "○ 실행 준비 중…" };
+    } else {
+      const restoring = condition === "dlg" && !victimRows.length && lastRound
+        ? dlgInProgressState(progress, lastRound.round, cid) : null;
+      const dlgState = condition === "dlg" ? dlgClientState(rows.get(cid), victimRows[0]) : null;
+      state = restoring || dlgState || clientState(rows.get(cid), running);
+    }
     const badges = el("div");
     if (malicious.has(cid)) badges.appendChild(el("span", { className: "role-badge badge-malicious", text: "악성" }));
     if (delayed.has(cid)) badges.appendChild(el("span", { className: "role-badge badge-delay", text: "지연" }));

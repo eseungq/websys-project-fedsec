@@ -28,6 +28,7 @@ from torchvision.utils import save_image
 
 from fedsec.attacks.dlg import Reconstruction, add_gaussian_noise, pixel_mse, reconstruct, victim_gradients
 from fedsec.data.split import load_split
+from fedsec.logger.progress import no_progress
 from fedsec.logger.run_log import _append_rows
 from fedsec.models.lenet import build_dlg_lenet
 
@@ -87,6 +88,12 @@ class LiveDLG:
         self.iterations = iterations
         self.model = build_dlg_lenet(model_seed)   # CPU, 학습하지 않은 LeNet (run_dlg.py와 같은 구성)
         self.num_params = sum(p.numel() for p in self.model.parameters())
+        self.progress = no_progress   # 대시보드 실시간 표시: 피해자·복원 중인 σ·시도 (logger/progress.py)
+        self._dlg_state: dict = {}
+
+    def _report(self, **changes) -> None:
+        self._dlg_state = {**self._dlg_state, **changes}
+        self.progress(phase="dlg", dlg=self._dlg_state)
 
     def _original(self, index: int) -> torch.Tensor:
         return torch.from_numpy(np.asarray(self.images[index])).permute(2, 0, 1).float().div(255.0).unsqueeze(0)
@@ -100,6 +107,7 @@ class LiveDLG:
         tried = []
         for attempt in range(MAX_ATTEMPTS):
             seed = self.dummy_seed + attempt
+            self._report(attempt=attempt + 1)
             result = reconstruct(self.model, noisy, shape, self.iterations, seed, record_every=self.iterations)
             tried.append((result, seed))
             if not is_stalled(result, sigma, self.num_params):
@@ -116,6 +124,8 @@ class LiveDLG:
         victim = pick("dlg-victim", self.seed, round_idx, accepted)
         index = pick("dlg-image", self.seed, round_idx, self.client_indices[victim])
         label = int(self.labels[index])
+        self._dlg_state = {}
+        self._report(round=round_idx, victim=victim, sigma=None, attempt=None, done=[])
         original = self._original(index)
         clean = victim_gradients(self.model, original, torch.tensor([label]))   # 피해자 쪽 (정답 레이블 사용)
 
@@ -124,6 +134,7 @@ class LiveDLG:
         rows = []
         for sigma in self.sigmas:
             noisy = add_gaussian_noise(clean, sigma, self.noise_seed)   # 방어: 전송 전에 노이즈
+            self._report(sigma=sigma, attempt=None)
             start = time.perf_counter()
             # 공격자 쪽: 모델과 받은 그래디언트만 입력 (원본·정답 없음)
             result, dummy_seed, attempts = self._reconstruct(noisy, tuple(original.shape), sigma)
@@ -141,7 +152,9 @@ class LiveDLG:
                 "stalled": is_stalled(result, sigma, self.num_params),   # 모든 시도가 정체 (방어 효과로 세면 안 됨)
                 "original": original_name(round_idx, victim, index), "reconstructed": name,
             })
+            self._report(attempt=None, done=[*self._dlg_state.get("done", []), sigma])
         _append_rows(self.out_dir / ROUNDS_CSV, rows)
+        self._report(sigma=None, finished=True)
         shown = ", ".join(f"σ={r['sigma']:g} MSE {r['mse']:.4f}"
                           + (f" (시도 {r['attempts']}회{', 정체' if r['stalled'] else ''})" if r["attempts"] > 1 else "")
                           for r in rows)

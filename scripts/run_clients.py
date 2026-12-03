@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from fedsec.attacks.dlg_live import load_live_dlg
+from fedsec.logger.progress import ProgressFile, no_progress
 from fedsec.client.program import DEFAULT_SAVE_EVERY, ClientPlan, client_plan, run_clients
 from fedsec.environments.config import EnvConfig, load_env_config
 from fedsec.experiment.config import (
@@ -32,6 +33,7 @@ REPO_ROOT = ROOT
 OVERRIDE_KEYS = ("seed", "rounds", "lr", "momentum", "weight_decay", "local_ep", "local_bs")
 DEFAULT_NUM_CLIENTS = 10
 DLG_CONFIG = "configs/dlg.yaml"
+PROGRESS_FILE = "progress.json"
 
 
 def add_experiment_args(parser: argparse.ArgumentParser) -> None:
@@ -123,6 +125,8 @@ def main() -> None:
     parser.add_argument("--dlg", action="store_true",
                         help="대시보드 시연: 서버가 매 라운드 채택된 클라이언트 1명을 역추적 (공모 공격과 함께 쓸 수 없음)")
     parser.add_argument("--dlg-config", default=DLG_CONFIG, dest="dlg_config", help="DLG 시드·데이터 위치 (레포 루트 기준)")
+    parser.add_argument("--progress", action="store_true",
+                        help="결과 폴더에 progress.json(학습 중인 클라이언트 등)을 남김 (대시보드 실시간 표시용)")
     args = parser.parse_args()
 
     cfg, plan, attack_defense = client_setup(args)
@@ -132,10 +136,17 @@ def main() -> None:
             sys.exit("--dlg는 공모 공격(--attack)과 함께 쓸 수 없습니다. 공격 조건은 하나만 고르세요.")
         plan = replace(plan, dlg=True)
     out_dir = new_out_dir(args.name)
+    progress = no_progress
     if args.dlg:
         hook = load_live_dlg(out_dir, cfg.seed, ROOT / cfg.split, REPO_ROOT, ROOT / args.dlg_config)
+    if args.progress:
+        out_dir.mkdir(parents=True, exist_ok=True)   # run_clients의 RunLog도 exist_ok로 같은 폴더를 쓴다
+        progress = ProgressFile(out_dir / PROGRESS_FILE)
+        if hook is not None:
+            hook.progress = progress
     summary = run_clients(cfg, out_dir, repo_root=REPO_ROOT, server_url=args.server_url, plan=plan,
-                          evaluate_test=args.evaluate_test, save_every=args.save_every, round_hook=hook)
+                          evaluate_test=args.evaluate_test, save_every=args.save_every, round_hook=hook,
+                          progress=progress)
     print(json.dumps(summary, indent=2, ensure_ascii=False))
 
 

@@ -358,6 +358,8 @@ function renderStatusPill(status) {
     const rounds = new Set((status.dlg || []).map((r) => r.round)).size;
     progress += ` · DLG 복원 ${rounds} / ${status.rounds_total}`;
   }
+  const live = status.state === "running" ? status.progress : null;
+  if (live && live.phase === "training" && isNum(live.current)) progress += ` · Client #${live.current} 학습 중`;
   if (progress) progress += ")";
   pill.textContent = `${STATUS_TEXT[status.state] || status.state}${progress}`;
   byId("btn-start").disabled = status.state === "running";
@@ -424,7 +426,7 @@ function showLiveRun(status, running) {
     openSeq += 1;   // 대기 중인 이전 결과 상세 응답이 이 화면을 덮지 않게
     renderRun({ id: status.run_id, summary: status.summary, plan: status.plan, replay: null, rounds: status.rounds,
       clients: status.clients, class_acc: [], client_acc: [], exclusions: [], dlg: status.dlg || [],
-      params: status.params }, { live: true, running });
+      params: status.params, progress: status.progress }, { live: true, running });
     setText("real-time", `${status.elapsed_sec.toFixed(1)}s`);
   } else if (status.rounds_done > 0 && (selectedRunId !== status.run_id || liveRunId === null)) {
     // 끝 처리가 남은 실행(liveRunId)은 pollStatus의 완료 처리가 열므로 중복으로 열지 않는다

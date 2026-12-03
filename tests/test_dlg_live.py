@@ -23,6 +23,7 @@ from fedsec.attacks.dlg_live import (
 )
 from fedsec.client import program
 from fedsec.client.program import client_plan, run_clients
+from fedsec.logger.progress import ProgressFile
 from fedsec.server.app import create_app
 from fedsec.server.scenario import build_defense, scenario_policy
 from fedsec.server.state import ServerState, initial_global_state
@@ -204,3 +205,71 @@ def test_round_hook_attacks_only_clients_accepted_in_that_round(tmp_path, monkey
         victims = {int(r["victim"]) for r in rows if r["round"] == str(round_idx)}
         assert len(victims) == 1 and victims <= set(accepted)
     assert not {int(r["victim"]) for r in rows} & set(plan.delayed)  # 지연(late) 클라이언트는 공격당하지 않는다
+
+
+# ---- 실시간 진행 상황 (progress.json) ----
+
+class Recorder:
+    """progress(**fields) 호출마다 그때까지 합친 상태를 남긴다 (ProgressFile과 같은 합치기)."""
+
+    def __init__(self):
+        self.state, self.snapshots = {}, []
+
+    def __call__(self, **fields):
+        self.state = {**self.state, **fields}
+        self.snapshots.append(dict(self.state))
+
+
+def test_progress_file_merges_fields_and_leaves_no_temp_file(tmp_path):
+    import json
+    progress = ProgressFile(tmp_path / "progress.json")
+
+    progress(round=1, phase="training", trained=[])
+    progress(current=3)
+
+    saved = json.loads((tmp_path / "progress.json").read_text(encoding="utf-8"))
+    assert (saved["round"], saved["phase"], saved["current"], saved["trained"]) == (1, "training", 3, [])
+    assert [p.name for p in tmp_path.iterdir()] == ["progress.json"]
+
+
+def test_run_clients_reports_each_client_as_it_trains(tmp_path, monkeypatch):
+    env = _env("partial")
+    cfg = replace(CFG, rounds=2)
+    policy = scenario_policy(env, build_defense(AD), SEED, NUM_CLIENTS)
+    defense = {key: value for key, value in AD.to_dict().items() if not key.startswith("attack")}
+    state = ServerState(initial_global_state(SEED, cfg.model), num_clients=NUM_CLIENTS, policy=policy,
+                        config={"seed": SEED, "model": cfg.model, "env": env.name, "per_round": env.per_round,
+                                "deadline": env.timing.deadline, **defense})
+    api = FlaskApi(create_app(state).test_client())
+    monkeypatch.setattr(program, "ServerApi", lambda url: api)
+    monkeypatch.setattr(program, "_load_data", lambda cfg, root, device: (VAL, CLIENTS, VAL))
+    monkeypatch.setattr(program, "pick_device", lambda: torch.device("cpu"))
+    recorder = Recorder()
+
+    run_clients(cfg, tmp_path, repo_root=tmp_path, server_url="unused",
+                plan=client_plan("p", env, AD, SEED, NUM_CLIENTS), progress=recorder)
+
+    for round_idx in (1, 2):
+        snaps = [s for s in recorder.snapshots if s.get("round") == round_idx]
+        participants = snaps[0]["participants"]
+        started = [s["current"] for s in snaps if s.get("current") is not None]
+        assert len(participants) == 5 and started == participants          # 참여자가 차례로 한 명씩 학습
+        trained = [len(s["trained"]) for s in snaps if s.get("phase") == "training" and s.get("current") is None]
+        assert trained == list(range(6))                                    # 학습을 끝낸 수가 0 → 5로 하나씩 는다
+        phases = [s["phase"] for s in snaps]
+        assert phases.index("training") < phases.index("submitting") < phases.index("round_done")
+    assert recorder.state["phase"] == "finished"
+
+
+def test_live_dlg_reports_victim_sigma_and_finish(tmp_path):
+    hook = fake_dlg(tmp_path)
+    recorder = Recorder()
+    hook.progress = recorder
+
+    rows = hook(2, [1, 4])
+
+    dlg_states = [s["dlg"] for s in recorder.snapshots]
+    assert all(s["phase"] == "dlg" for s in recorder.snapshots)
+    assert {d["victim"] for d in dlg_states} == {rows[0]["victim"]} and dlg_states[0]["round"] == 2
+    assert [d["sigma"] for d in dlg_states if d.get("attempt") == 1] == [0.0, 0.01, 0.1]
+    assert dlg_states[-1]["finished"] is True and dlg_states[-1]["done"] == [0.0, 0.01, 0.1]

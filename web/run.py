@@ -44,6 +44,7 @@ LOG_TAIL_LINES = 40
 STOP_TIMEOUT_SEC = 10
 CONFIG_FILE = "configs/base.yaml"
 ATTACK_DEFENSE_FILE = "configs/attack_defense.yaml"
+PROGRESS_FILE = "progress.json"       # scripts/run_clients.py --progress가 쓰는 진행 상황
 
 
 def env_file(env: str) -> str:
@@ -204,7 +205,8 @@ class LiveRunner:
         command = [sys.executable, str(self._root / "scripts" / "run_clients.py"), "--name", run_id,
                    "--server-url", self._server_url, "--config", self._config_file, "--seed", str(params.seed),
                    "--rounds", str(params.rounds), "--env", env_file(params.env),
-                   "--attack" if params.collusion else "--no-attack", "--aggregator", params.aggregator]
+                   "--attack" if params.collusion else "--no-attack", "--aggregator", params.aggregator,
+                   "--progress"]   # 학습 중인 클라이언트를 카드에 실시간으로 보이기 위해
         return [*command, "--dlg"] if params.dlg else command
 
     def _child_env(self) -> dict:
@@ -266,6 +268,8 @@ class LiveRunner:
             "summary": read_json(run_dir / "summary.json"),
             # DLG 조건: 라운드 × σ 복원 기록 (라운드가 끝날 때마다 늘어남)
             "dlg": read_csv(run_dir / DLG_DIR / DLG_ROUNDS_CSV),
+            # 진행 상황: 라운드, 학습 중·학습을 끝낸 클라이언트, 단계, DLG 복원 단계 (run_clients.py --progress)
+            "progress": read_json(run_dir / PROGRESS_FILE),
             "server": {key: self._holder.status()[key] for key in ("round", "model_version", "pending")},
             "log_tail": list(run.log_tail),
             "max_rounds": MAX_ROUNDS,

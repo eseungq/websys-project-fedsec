@@ -429,6 +429,7 @@ def test_start_passes_attack_condition_to_server_and_clients(experiments, attack
     command = processes[0].command
     assert collusion_flag in command and ("--dlg" in command) is dlg_flag
     assert command[command.index("--aggregator") + 1] == "fedavg"
+    assert "--progress" in command                                        # 카드를 실시간으로 바꾸는 진행 파일
     assert built == [{"env": "delay", "attack": attack == "attack", "aggregator": "fedavg", "seed": 0}]   # DLG는 서버 쪽 정상
 
 
@@ -508,3 +509,14 @@ def test_index_page_offers_three_attack_conditions(setup):
     for value in ("normal", "dlg", "attack"):
         assert f'name="attack" value="{value}"' in page
     assert 'name="kind"' not in page and 'id="defense-dlg"' in page and 'id="run-dlg-section"' in page
+
+
+def test_status_includes_progress_file(setup, experiments):
+    client, _, _ = setup
+    run_id = data_of(client.post("/api/start", json={"rounds": 2}))["data"]["run_id"]
+    write(experiments / run_id / "progress.json",
+          json.dumps({"round": 1, "phase": "training", "participants": [0, 1, 2], "current": 1, "trained": [0]}))
+
+    progress = data_of(client.get("/api/status"))["data"]["progress"]
+
+    assert (progress["round"], progress["current"], progress["trained"]) == (1, 1, [0])

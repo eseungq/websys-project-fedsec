@@ -31,6 +31,7 @@ from fedsec.experiment.config import AttackDefenseConfig, ExperimentConfig
 from fedsec.experiment.evaluate import Evaluation, evaluate_detailed
 from fedsec.experiment.metrics import class_rows, client_acc_rows, label_distribution
 from fedsec.experiment.runtime import client_generator, environment_info, pick_device, set_seed, timed_now
+from fedsec.logger.progress import no_progress
 from fedsec.logger.run_log import RunLog
 from fedsec.models.cnn import build_model
 from fedsec.server.serialization import State, decode_state, encode_state
@@ -206,14 +207,19 @@ def check_server(status: dict, cfg: ExperimentConfig, num_clients: int, plan: Cl
 
 
 def train_participants(model: torch.nn.Module, snapshot: Snapshot, clients: list[TensorData],
-                       cfg: ExperimentConfig, device: torch.device) -> dict[int, Trained]:
-    """참여자 전원이 같은 전역 모델에서 ID 순으로 학습한다 (제출 전에 모두 끝낸다)."""
+                       cfg: ExperimentConfig, device: torch.device, progress=no_progress) -> dict[int, Trained]:
+    """참여자 전원이 같은 전역 모델에서 ID 순으로 학습한다 (제출 전에 모두 끝낸다).
+
+    progress: 클라이언트마다 학습 시작·끝을 알린다 (대시보드 실시간 표시용, 계산에는 영향 없음).
+    """
     trained = {}
     for cid in snapshot.participants:
+        progress(current=cid)
         t_start = timed_now(device)
         result = local_update(model, snapshot.state, clients[cid], cfg.train,
                               client_generator(cfg.seed, snapshot.round, cid))
         trained = {**trained, cid: Trained(result, timed_now(device) - t_start)}
+        progress(current=None, trained=sorted(trained))
     return trained
 
 
@@ -321,13 +327,14 @@ def round_row(snapshot: Snapshot, trained: dict[int, Trained], sent: dict[int, S
 
 def run_round(api: ServerApi, model: torch.nn.Module, snapshot: Snapshot, clients: list[TensorData],
               val: TensorData, cfg: ExperimentConfig, plan: ClientPlan, min_accepted: int,
-              device: torch.device) -> tuple[dict, list[dict], Snapshot, Evaluation]:
+              device: torch.device, progress=no_progress) -> tuple[dict, list[dict], Snapshot, Evaluation]:
     """라운드 1회. (rounds.csv 한 줄, clients.csv 줄들, 다음 라운드 스냅샷, 갱신된 모델의 검증 평가)."""
     t_start = timed_now(device)
-    trained = train_participants(model, snapshot, clients, cfg, device)
+    trained = train_participants(model, snapshot, clients, cfg, device, progress)
     normal = {cid: t.result.update for cid, t in trained.items()}
     to_submit = updates_to_submit(normal, plan)
     check_submittable(to_submit)
+    progress(phase="submitting")
     sent = submit_all(api, snapshot, to_submit, trained, plan, device)
     t_aggregate = timed_now(device)
     record = api.aggregate()
@@ -382,13 +389,14 @@ RoundHook = Callable[[int, list[int]], None]   # (라운드, 채택된 클라이
 
 def run_clients(cfg: ExperimentConfig, out_dir: Path, repo_root: Path, server_url: str, plan: ClientPlan,
                 evaluate_test: bool = False, save_every: int = DEFAULT_SAVE_EVERY, start_round: int = 1,
-                round_hook: RoundHook | None = None) -> dict:
+                round_hook: RoundHook | None = None, progress=no_progress) -> dict:
     """결과 폴더 형식은 run_fedavg와 같고, 서버 기록(server_status.json), 클래스별(class_acc.csv)·
     클라이언트별(client_acc.csv) 정확도, 라운드별 전역 모델(models/round_XXX.pt)을 더 남긴다.
 
     cfg.split은 환경의 분할 파일이어야 한다 (레이블 편향 환경은 다른 분할).
     start_round > 1은 재실행: 서버가 저장된 모델로 그 라운드부터 시작해 있어야 하고, cfg.rounds만큼 더 돈다.
     round_hook: 라운드 기록(rounds.csv 등)을 쓴 뒤 부른다. 대시보드 시연의 DLG가 쓰며, 없으면 동작이 이전과 같다.
+    progress: 진행 상황(라운드, 학습 중·끝난 클라이언트, 단계)을 알린다. 대시보드 실시간 표시용 (logger/progress.py).
     """
     if save_every < 0:
         raise ValueError("save_every는 0 이상이어야 합니다.")
@@ -418,9 +426,11 @@ def run_clients(cfg: ExperimentConfig, out_dir: Path, repo_root: Path, server_ur
     diverged_round = None
     for _ in range(cfg.rounds):
         round_idx = snapshot.round
+        progress(round=round_idx, phase="training", participants=list(snapshot.participants), current=None,
+                 trained=[], dlg=None)
         try:
             row, rows_by_client, next_snapshot, val_eval = run_round(api, model, snapshot, clients, val, cfg, plan,
-                                                                     status["min_accepted"], device)
+                                                                     status["min_accepted"], device, progress)
         except TrainingDiverged as error:
             # 완료한 라운드는 절대 번호로 센다: 재실행은 저장된 라운드 모델에서 시작하므로 첫 라운드도 초기 모델이 아니다
             if not is_attack_result(error, round_idx - 1, plan.attack):
@@ -439,9 +449,11 @@ def run_clients(cfg: ExperimentConfig, out_dir: Path, repo_root: Path, server_ur
             save_state(snapshot.state, checkpoint_path(out_dir, round_idx))
         rows.append(row)
         print(" ".join(f"{k}={row[k]}" for k in PRINT_KEYS), flush=True)
+        progress(phase="round_done")   # 이 라운드의 판정은 이제 clients.csv에 있다
         if round_hook is not None:
             round_hook(round_idx, [r["client"] for r in rows_by_client if r["accepted"] is True])
 
+    progress(phase="finishing", current=None)
     (out_dir / "server_status.json").write_text(json.dumps(api.status(), indent=2, ensure_ascii=False), encoding="utf-8")
     summary = {"experiment": plan.experiment_id, "env": plan.env_name, "attack": plan.attack, "seed": cfg.seed,
                "aggregator": status["aggregator"], "diverged_round": diverged_round, "rounds_completed": len(rows)}
@@ -461,6 +473,7 @@ def run_clients(cfg: ExperimentConfig, out_dir: Path, repo_root: Path, server_ur
         log.log_client_acc(client_acc_rows(snapshot.round - 1, "test", test_eval, distributions))
     save_state(snapshot.state, out_dir / "models" / "final_model.pt")
     log.write_summary(summary)   # 마지막에 쓴다: summary.json이 있으면 실행이 끝까지 간 것 (run_main 완료 판정)
+    progress(phase="finished")
     return summary
 
 

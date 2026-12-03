@@ -428,6 +428,20 @@ body {
   background: var(--amber-soft);
 }
 
+/* 실행 중인 라운드: 학습을 끝내고 제출을 기다리는 클라이언트, 아직 차례가 안 온 클라이언트 */
+.client-card.state-trained {
+  border-color: var(--emerald);
+  background: #fff;
+}
+
+.state-trained .client-status-text {
+  color: #047857;
+}
+
+.client-card.state-waiting .client-status-text {
+  color: var(--text-sub);
+}
+
 /* DLG 조건: 이번 라운드 피해자 (복원됨) */
 .client-card.state-victim {
   border-color: var(--red);
