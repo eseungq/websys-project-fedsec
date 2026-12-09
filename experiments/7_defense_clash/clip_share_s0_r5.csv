@@ -1,0 +1,4 @@
+rho,seed,rounds,attack,defense,diverged_round,val_acc_last5,test_acc,val_curve
+0.0,0,5,True,clip,,0.377,0.45,0.2762 0.3670 0.3836 0.4148 0.4432
+1.0,0,5,True,clip,,0.3776,0.4489,0.2760 0.3684 0.3812 0.4186 0.4436
+3.0,0,5,True,clip,,0.2152,0.2749,0.1620 0.2106 0.2136 0.2302 0.2596
