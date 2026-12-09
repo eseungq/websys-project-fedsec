@@ -12,6 +12,7 @@
 | `replay.py` | 있음 (11/24) | 저장된 라운드 모델에서 조건 하나(악성 조작 해제·방어 교체·공격 해제)만 바꿔 재실행, `--same`은 재현 확인. 결과 `experiments/6_replay/<name>/` + `replay.json` |
 | `run_dlg.py` | 있음 | DLG 복원 실험 (CPU) |
 | `compare_main.py` | 있음 | `runs.csv` → 공격 피해·방어 개선·정상 손실 표, 정확도 막대그래프 (`experiments/<prefix>/_tables/`). `--envs`·`--seeds`·`--rounds`는 `run_main.py`에 준 값과 같게 |
+| `defense_clash/` | 있음 (5.3절) | 복합 위협 방어 충돌 분석 스크립트 (`fl_noise.py`, `dl_snr.py`, `plot_defense_clash.py` 등). 결과는 `experiments/7_defense_clash/` |
 
 ## 재실행 (명세 5·6단계)
 ```bash
