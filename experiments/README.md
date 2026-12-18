@@ -15,6 +15,7 @@
 | `4_main_repeat/` | 4 | 같은 조합을 다시 돌린 재현성 확인 |
 | `6_replay/` | 6 | 원인 분석 재실행 (`scripts/replay.py`, `replay.json`에 원래 실행·출발 라운드·바꾼 조건) |
 | `7_defense_clash/` | 5.3절 | 복합 위협 방어 충돌 분석 결과 (노이즈/신호 비 ρ별 FL·클리핑·중앙값 CSV, DLG SNR 측정) |
+| [`8_followup/`](8_followup/) | 발표 이후 | [추가 실험 7종](../reports/analysis/추가실험.md) 결과와 본 실험 72회의 혼동행렬 |
 | `live/` | — | 대시보드 실행형 시연 결과 (커밋 안 함) |
 
 ```
