@@ -1,0 +1,19 @@
+{
+  "final_val_acc": 0.0966,
+  "rounds_not_updated": 0,
+  "total_virtual_time": 55.5,
+  "first_round_sec": 4.08,
+  "mean_round_sec_after_first": 3.98,
+  "mean_comm_sec": 0.136,
+  "total_sec": 147.4,
+  "runner": "server",
+  "experiment": "review_followup/delay_mal1-attack-fedavg-s1",
+  "env": "delay",
+  "attack": true,
+  "seed": 1,
+  "aggregator": "fedavg",
+  "diverged_round": 38,
+  "rounds_completed": 37,
+  "final_test_acc": 0.1023,
+  "final_test_loss": 191.5516
+}
