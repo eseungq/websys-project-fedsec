@@ -1,0 +1,19 @@
+name: delay
+split: configs/splits/iid_seed0.json
+per_round: null
+malicious:
+  count: 2
+  ids: null
+delayed:
+  count: 3
+  ids:
+  - 5
+  - 6
+  - 8
+  avoid_malicious: false
+virtual_time:
+  base_time: 1.0
+  base_samples: 4500
+  delay: 2.0
+  deadline: 1.5
+min_accepted: 3

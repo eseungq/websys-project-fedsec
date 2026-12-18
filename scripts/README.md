@@ -13,6 +13,7 @@
 | `run_dlg.py` | 있음 | DLG 복원 실험 (CPU) |
 | `compare_main.py` | 있음 | `runs.csv` → 공격 피해·방어 개선·정상 손실 표, 정확도 막대그래프 (`experiments/<prefix>/_tables/`). `--envs`·`--seeds`·`--rounds`는 `run_main.py`에 준 값과 같게 |
 | `defense_clash/` | 있음 (5.3절) | 복합 위협 방어 충돌 분석 스크립트 (`fl_noise.py`, `dl_snr.py`, `plot_defense_clash.py` 등). 결과는 `experiments/7_defense_clash/` |
+| [`followup/`](followup/) | 있음 | 추가 실험 실행과 공개 결과 검증 (`python scripts/followup/summarize.py`) |
 
 ## 재실행 (명세 5·6단계)
 ```bash

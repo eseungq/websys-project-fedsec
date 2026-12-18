@@ -153,7 +153,7 @@ web/            Flask 웹 서버와 대시보드 (python web/app.py)
 scripts/        실행 스크립트 (실험 1회, 본 실험 72회, 재실행, DLG, 비교표, defense_clash/)
 configs/        학습·공격·방어·DLG 설정, 환경 4개, 데이터 분할
 experiments/    실험 결과 (폴더 앞 번호 = 명세 단계)
-                1_setup/  3_clip_threshold/  3_dlg/  4_main/  4_main_repeat/  6_replay/  7_defense_clash/
+                1_setup/  3_clip_threshold/  3_dlg/  4_main/  4_main_repeat/  6_replay/  7_defense_clash/  8_followup/
 reports/        원인 분석·방어 충돌 분석(analysis/), 그래프(figures/), 발표자료(slides/)
 docs/           단계별 문서(stages/), 설명서(manuals/), 통합 기록, 협업 규칙
 tests/  tools/  테스트, 학습 설정 탐색 도구
@@ -167,6 +167,7 @@ members/        조원별 원래 구현 (근거 보관)
 | [설치·실행](docs/manuals/install.md), [API](docs/manuals/api.md), [입력 파일](docs/manuals/input_files.md) | 설명서 |
 | [scripts/README.md](scripts/README.md), [experiments/README.md](experiments/README.md), [web/README.md](web/README.md) | 스크립트·결과 파일·웹 파일별 설명 |
 | [reports/analysis/방어충돌.md](reports/analysis/방어충돌.md), [DLG-내부자공격-관계.md](reports/analysis/DLG-내부자공격-관계.md) | 5.3절 복합 위협 방어 충돌 분석 및 두 공격 관계 정리 |
+| [추가실험.md](reports/analysis/추가실험.md) | 발표 이후 복원·지연·방어 충돌·분류 오류 검증 7종 및 재현 방법 |
 | [docs/통합.md](docs/통합.md) | 11/24 조원별 구현에서 모듈별로 골라 대표 코드로 합친 기록 (엔진·DLG: 이승규, 재실행 방식: 배병욱 PR #9, 대시보드: 안태현 PR #8) |
 | [docs/협업규칙.md](docs/협업규칙.md) | 커밋·브랜치·PR 규칙 전체 |
 

@@ -1,0 +1,2 @@
+rho,seed,rounds,attack,defense,order,diverged_round,val_acc_last5,test_acc,val_curve
+10.0,2,14,True,clip,local,,0.1014,0.1,0.0892 0.0988 0.0642 0.0974 0.1008 0.1014 0.1014 0.1014 0.1014 0.1014 0.1014 0.1014 0.1014 0.1014
